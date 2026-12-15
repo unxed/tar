@@ -200,6 +200,70 @@ func TestUpdater_RefusesDataAfterEnd(t *testing.T) {
 	}
 }
 
+func TestNewUpdaterValidationAndNoOpClose(t *testing.T) {
+	t.Run("unsupported mode", func(t *testing.T) {
+		f, err := os.CreateTemp(t.TempDir(), "archive-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+
+		if _, err := NewUpdater(f, AppendMode(99)); err == nil || err.Error() != "tar: only APPEND_MODE_OVERWRITE is supported" {
+			t.Fatalf("NewUpdater with unsupported mode error = %v", err)
+		}
+	})
+
+	t.Run("empty archive", func(t *testing.T) {
+		f, err := os.CreateTemp(t.TempDir(), "archive-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+
+		u, err := NewUpdater(f, APPEND_MODE_OVERWRITE)
+		if err != nil {
+			t.Fatalf("NewUpdater: %v", err)
+		}
+		if err := u.Close(); err != nil {
+			t.Fatalf("Close without appending: %v", err)
+		}
+		if info, err := f.Stat(); err != nil || info.Size() != 0 {
+			t.Fatalf("empty archive size after no-op Close = %v, %v; want 0, nil", info, err)
+		}
+	})
+
+	t.Run("existing archive unchanged", func(t *testing.T) {
+		path := updaterTestArchive(t, "store.tar", Store)
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.OpenFile(path, os.O_RDWR, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := NewUpdater(f, APPEND_MODE_OVERWRITE)
+		if err != nil {
+			f.Close()
+			t.Fatalf("NewUpdater: %v", err)
+		}
+		if err := u.Close(); err != nil {
+			f.Close()
+			t.Fatalf("Close without appending: %v", err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(after, before) {
+			t.Fatal("closing an updater without appending changed the archive")
+		}
+	})
+}
+
 func mapsEqual(a, b map[string]string) bool {
 	if len(a) != len(b) {
 		return false
